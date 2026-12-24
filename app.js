@@ -13,7 +13,6 @@ const elements = {
   frame: document.querySelector('#previewFrame'), badge: document.querySelector('#previewBadge'),
   previewColumn: document.querySelector('.preview-column'),
   download: document.querySelector('#downloadButton'), status: document.querySelector('#status'),
-  share: document.querySelector('#shareButton'),
   resetCrop: document.querySelector('#resetCrop'),
 };
 const previewContext = elements.canvas.getContext('2d');
@@ -25,6 +24,77 @@ let sourceUrl = null;
 let loadVersion = 0;
 const cropFocus = { x: .5, y: .5 };
 let dragPoint = null;
+const DRAFT_KEY = 'gorny-photo-draft-v1';
+const DRAFT_DB = 'gorny-photo-drafts';
+const DRAFT_STORE = 'assets';
+
+function openDraftDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DRAFT_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(DRAFT_STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function storeDraftPhoto(file) {
+  const db = await openDraftDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(DRAFT_STORE, 'readwrite');
+    tx.objectStore(DRAFT_STORE).put({ file, name: file.name, type: file.type }, 'current');
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+}
+
+async function readDraftPhoto() {
+  const db = await openDraftDb();
+  const result = await new Promise((resolve, reject) => {
+    const request = db.transaction(DRAFT_STORE, 'readonly').objectStore(DRAFT_STORE).get('current');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  return result;
+}
+
+let persistTimer;
+function persistDraft() {
+  const state = {
+    date: elements.date.value,
+    title: elements.title.value,
+    format,
+    cropX: cropFocus.x,
+    cropY: cropFocus.y,
+  };
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(state)); } catch { /* storage can be unavailable in private browsing */ }
+}
+function queueDraftSave() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(persistDraft, 150);
+}
+
+function restoreDraftFields() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (!saved) return;
+    elements.date.value = typeof saved.date === 'string' ? saved.date : '';
+    elements.title.value = typeof saved.title === 'string' ? saved.title : '';
+    format = ['post', 'portrait', 'story-down', 'story-up'].includes(saved.format) ? saved.format : 'post';
+    cropFocus.x = Number.isFinite(saved.cropX) ? Math.max(0, Math.min(1, saved.cropX)) : .5;
+    cropFocus.y = Number.isFinite(saved.cropY) ? Math.max(0, Math.min(1, saved.cropY)) : .5;
+    for (const button of document.querySelectorAll('.format-option')) {
+      const selected = button.dataset.format === format;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+    for (const [input, counter] of [[elements.date, elements.dateCount], [elements.title, elements.titleCount]]) {
+      counter.textContent = `${input.value.length} / 30`;
+    }
+  } catch { /* ignore an invalid or inaccessible saved draft */ }
+}
 
 function announce(message, isError = false) {
   elements.status.textContent = message;
@@ -142,7 +212,6 @@ function paint() {
   elements.empty.hidden = true;
   elements.canvas.hidden = false;
   elements.download.disabled = false;
-  elements.share.disabled = false;
 }
 
 async function loadImage(file) {
@@ -191,12 +260,13 @@ elements.input.addEventListener('change', async () => {
     elements.uploadTitle.textContent = file.name;
     elements.uploadHint.textContent = 'Нажми, чтобы выбрать другое фото';
     paint();
+    try { await storeDraftPhoto(file); } catch { announce('Фото открыто. Браузер не смог сохранить его для следующего визита.', true); }
+    persistDraft();
     elements.resetCrop.disabled = false;
     announce('Готово. Можно скачать изображение.');
   } catch (error) {
     sourceImage = null;
     elements.resetCrop.disabled = true;
-    elements.share.disabled = true;
     elements.frame.classList.remove('has-image');
     elements.frame.style.width = '';
     elements.frame.style.height = '';
@@ -215,12 +285,14 @@ document.querySelectorAll('.format-option').forEach(button => button.addEventLis
   });
   resizeCanvas();
   paint();
+  persistDraft();
 }));
 
 for (const [input, counter] of [[elements.date, elements.dateCount], [elements.title, elements.titleCount]]) {
   input.addEventListener('input', () => {
     counter.textContent = `${input.value.length} / 30`;
     paint();
+    queueDraftSave();
   });
 }
 elements.canvas.addEventListener('pointerdown', event => {
@@ -241,6 +313,7 @@ elements.canvas.addEventListener('pointermove', event => {
   dragPoint.x = event.clientX;
   dragPoint.y = event.clientY;
   paint();
+  queueDraftSave();
 });
 function stopDragging(event) {
   if (dragPoint?.pointerId === event.pointerId) dragPoint = null;
@@ -252,6 +325,7 @@ elements.resetCrop.addEventListener('click', () => {
   cropFocus.x = .5;
   cropFocus.y = .5;
   paint();
+  persistDraft();
 });
 elements.zone.addEventListener('keydown', event => {
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); elements.input.click(); }
@@ -270,37 +344,20 @@ elements.download.addEventListener('click', () => {
   }, 'image/png');
 });
 
-function getOutputFilename() {
-  if (format === 'post') return 'gorny-club-square.png';
-  if (format === 'portrait') return 'gorny-club-portrait-4x5.png';
-  return `gorny-club-story-${format === 'story-up' ? 'top' : 'bottom'}.png`;
-}
-
-if (navigator.share && navigator.canShare && typeof File !== 'undefined') {
-  try {
-    const probe = new File([''], 'share-check.png', { type: 'image/png' });
-    elements.share.hidden = !navigator.canShare({ files: [probe] });
-  } catch {
-    elements.share.hidden = true;
-  }
-}
-
-elements.share.addEventListener('click', async () => {
-  if (!sourceImage) return;
-  elements.share.disabled = true;
-  try {
-    const blob = await new Promise(resolve => outputCanvas.toBlob(resolve, 'image/png'));
-    if (!blob) throw new Error('Не удалось подготовить изображение.');
-    const file = new File([blob], getOutputFilename(), { type: 'image/png' });
-    if (!navigator.canShare?.({ files: [file] })) throw new Error('Этот браузер не поддерживает отправку файлов через меню «Поделиться».');
-    await navigator.share({ files: [file], title: 'Горный Клуб Алматы' });
-    announce('Файл передан в меню «Поделиться».');
-  } catch (error) {
-    if (error.name !== 'AbortError') announce(error.message || 'Не удалось открыть меню «Поделиться».', true);
-  } finally {
-    elements.share.disabled = !sourceImage;
-  }
-});
-
 document.fonts.ready.then(paint);
+restoreDraftFields();
 resizeCanvas();
+const restoreVersion = loadVersion;
+readDraftPhoto().then(saved => {
+  if (!saved?.file || restoreVersion !== loadVersion) return;
+  return loadImage(saved.file).then(image => {
+    if (restoreVersion !== loadVersion) { image.close?.(); return; }
+    sourceImage?.close?.();
+    sourceImage = image;
+    elements.uploadTitle.textContent = saved.name || 'Фото сохранено';
+    elements.uploadHint.textContent = 'Черновик восстановлен · нажми, чтобы выбрать другое фото';
+    paint();
+    elements.resetCrop.disabled = false;
+    announce('Черновик восстановлен. Можно продолжить работу.');
+  });
+}).catch(() => announce('Текст восстановлен, но сохранённое фото открыть не удалось. Выбери его снова.', true));
