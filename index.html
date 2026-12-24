@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5f2">
+  <meta name="description" content="Оформление фотографий для постов и сторис клуба Горный.">
+  <title>Горный — оформление фото</title>
+  <link rel="preload" href="public/assets/centurygothic.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Горный Клуб Алматы — главная"><img class="brand-logo" src="public/assets/gorny-logo.png" alt=""><span>Горный Клуб Алматы</span></a>
+    </header>
+
+    <div class="workspace">
+      <section class="controls card" aria-label="Подпись и фотография">
+        <div class="section-heading text-heading"><span class="step">01</span><h2>Подпись</h2></div>
+        <label class="field-label" for="dateText">Дата похода</label>
+        <input id="dateText" maxlength="30" autocomplete="off" placeholder="Например, 25 января">
+        <div class="char-counter" id="dateCount" aria-live="polite">0 / 30</div>
+        <label class="field-label" for="titleText">Название похода</label>
+        <input id="titleText" maxlength="30" autocomplete="off" placeholder="Например, Пик Фурманова">
+        <div class="char-counter" id="titleCount" aria-live="polite">0 / 30</div>
+
+        <div class="section-heading upload-heading"><span class="step">02</span><h2>Фотография</h2></div>
+        <label class="upload-zone" for="photoInput" id="uploadZone">
+          <span class="upload-symbol" aria-hidden="true">↑</span>
+          <span class="upload-title" id="uploadTitle">Выбрать фотографию</span>
+          <span class="upload-hint" id="uploadHint">JPG, PNG или HEIC · до 20 МБ</span>
+        </label>
+        <input id="photoInput" type="file" accept="image/*,.heic,.heif" hidden>
+      </section>
+
+      <section class="preview-column" aria-label="Предпросмотр и скачивание">
+        <div class="section-heading preview-heading"><span class="step">03</span><h2>Предпросмотр и обрезка</h2></div>
+        <div class="format-picker" role="group" aria-label="Формат изображения">
+          <button class="format-option selected" type="button" data-format="post" aria-label="Квадрат, 1 к 1" title="Квадрат" aria-pressed="true"><span class="format-icon square" aria-hidden="true"></span><span class="format-ratio">1:1</span></button>
+          <button class="format-option" type="button" data-format="portrait" aria-label="Портрет, 4 к 5" title="Портрет" aria-pressed="false"><span class="format-icon feed-portrait" aria-hidden="true"></span><span class="format-ratio">4:5</span></button>
+          <button class="format-option" type="button" data-format="story-down" aria-label="Сторис, подпись снизу" title="Сторис · подпись снизу" aria-pressed="false"><span class="format-icon portrait bottom" aria-hidden="true"></span><span class="format-ratio">9:16</span></button>
+          <button class="format-option" type="button" data-format="story-up" aria-label="Сторис, подпись сверху" title="Сторис · подпись сверху" aria-pressed="false"><span class="format-icon portrait top" aria-hidden="true"></span><span class="format-ratio">9:16</span></button>
+        </div>
+        <div class="preview-frame" id="previewFrame">
+          <div class="preview-empty" id="previewEmpty"><span class="empty-glyph" aria-hidden="true">↗</span><span>Твой кадр появится здесь</span></div>
+          <canvas id="previewCanvas" aria-label="Полное фото с выделенной областью кадрирования" hidden></canvas>
+          <span class="preview-badge" id="previewBadge">1080 × 1080</span>
+        </div>
+        <div class="crop-tools"><p>Перетащи фото, чтобы изменить кадр.</p><button id="resetCrop" type="button" disabled>По центру</button></div>
+        <div class="section-heading download-heading"><span class="step">04</span><h2>Скачать</h2></div>
+        <div class="preview-actions">
+          <button class="download-button" id="downloadButton" type="button" disabled><span>Скачать</span><span aria-hidden="true">↓</span></button>
+          <button class="share-button" id="shareButton" type="button" hidden disabled><span>Поделиться</span><span aria-hidden="true">↗</span></button>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </section>
+    </div>
+    <footer><span>ГОТОВО К ТВОЕМУ СЛЕДУЮЩЕМУ ПРИКЛЮЧЕНИЮ</span><span>© ГОРНЫЙ КЛУБ</span></footer>
+  </main>
+</body>
+</html>
