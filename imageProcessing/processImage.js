@@ -1,91 +1,43 @@
 import heicConvert from 'heic-convert';
 import sharp from 'sharp';
 import {
-    createGradientSvg,
-    createTextSvg,
-    createStoryUpGradientSvg,
-    createStoryDownGradientSvg,
-    createStoryUpTextSvg,
-    createStoryDownTextSvg,
+    createGradientSvg, createTextSvg,
+    createStoryUpGradientSvg, createStoryDownGradientSvg,
+    createStoryUpTextSvg, createStoryDownTextSvg,
 } from '../variables/svgTemplates.js';
 
-// Конвертация HEIC в JPEG
 export async function convertHeicToJpeg(buffer) {
-    return await heicConvert({
-        buffer,
-        format: 'JPEG',
-    });
+    // Lower JPEG quality reduces the intermediate buffer; the final output is resized by sharp.
+    return heicConvert({ buffer, format: 'JPEG', quality: 0.72 });
 }
 
-// Ресайз и обработка изображения
 export async function processImage(buffer, firstText, secondText, contentType) {
-    let aspectRatio;
-    let width, height;
-
-    // Определяем соотношение сторон и размеры
-    if (contentType === 'post') {
-        aspectRatio = 1 / 1; // квадрат (1:1)
-        width = 1080;
-        height = 1080;
-    } else if (contentType === 'story_up' || contentType === 'story_down') {
-        aspectRatio = 9 / 16; // вертикальный (9:16)
-        width = 1080;
-        height = Math.round(width / aspectRatio); // вычисляем высоту по соотношению
-    } else {
-        throw new Error('Неизвестный тип контента');
+    const isPost = contentType === 'post';
+    if (!isPost && contentType !== 'story_up' && contentType !== 'story_down') {
+        throw new Error(`Unknown content type: ${contentType}`);
     }
 
-    // Получаем метаданные изображения
-    const metadata = await sharp(buffer).metadata();
-    const originalWidth = metadata.width;
-    const originalHeight = metadata.height;
-
-    // Рассчитываем новые размеры для обрезки, чтобы сохранить соотношение сторон
-    let resizeWidth, resizeHeight;
-
-    if (originalWidth / originalHeight > aspectRatio) {
-        // Если изображение шире, чем нужно (по соотношению)
-        resizeHeight = height;
-        resizeWidth = Math.round(height * (originalWidth / originalHeight));
-    } else {
-        // Если изображение уже, чем нужно (по соотношению)
-        resizeWidth = width;
-        resizeHeight = Math.round(width * (originalHeight / originalWidth));
-    }
-
-    // Обрезаем изображение для сохранения нужных пропорций
-    const resizedBuffer = await sharp(buffer)
-        .resize(resizeWidth, resizeHeight, { fit: 'cover', kernel: 'lanczos3' })
-        .extract({
-            left: Math.floor((resizeWidth - width) / 2), // Центрируем обрезку по горизонтали
-            top: Math.floor((resizeHeight - height) / 2), // Центрируем обрезку по вертикали
-            width: width,
-            height: height,
-        })
-        .toBuffer();
-
-    // Применяем шаблоны для поста или сториса
-    let gradientSvg, textSvg;
-    if (contentType === 'post') {
-        gradientSvg = createGradientSvg(width); // Для поста
-        textSvg = createTextSvg(width, firstText, secondText);
+    const width = 1080;
+    const height = isPost ? 1080 : 1920;
+    let gradientSvg;
+    let textSvg;
+    if (isPost) {
+        gradientSvg = createGradientSvg(width, height);
+        textSvg = createTextSvg(width, firstText, secondText, height);
     } else if (contentType === 'story_up') {
-        gradientSvg = createStoryUpGradientSvg(width); // Для сториса (сверху)
-        textSvg = createStoryUpTextSvg(width, firstText, secondText);
-    } else if (contentType === 'story_down') {
-        gradientSvg = createStoryDownGradientSvg(width); // Для сториса (снизу)
-        textSvg = createStoryDownTextSvg(width, firstText, secondText);
+        gradientSvg = createStoryUpGradientSvg(width, height);
+        textSvg = createStoryUpTextSvg(width, firstText, secondText, height);
+    } else {
+        gradientSvg = createStoryDownGradientSvg(width, height);
+        textSvg = createStoryDownTextSvg(width, firstText, secondText, height);
     }
 
-    const gradientBuffer = Buffer.from(gradientSvg);
-    const textBuffer = Buffer.from(textSvg);
-
-    // Возвращаем обработанное изображение
-    return await sharp(resizedBuffer)
-        .composite([
-            { input: gradientBuffer, blend: 'over' },
-            { input: textBuffer, blend: 'over' },
-        ])
-        .png({ compressionLevel: 8, palette: true }) // Используйте PNG, если нужно сохранить все детали
+    // Keep resize, crop and compositing in one libvips pipeline to avoid an
+    // extra full-size decoded image and PNG buffer in memory.
+    return sharp(buffer, { limitInputPixels: 40_000_000, sequentialRead: true })
+        .rotate()
+        .resize(width, height, { fit: 'cover', position: 'centre', kernel: 'lanczos3' })
+        .composite([{ input: Buffer.from(gradientSvg) }, { input: Buffer.from(textSvg) }])
+        .png({ compressionLevel: 6, palette: true })
         .toBuffer();
 }

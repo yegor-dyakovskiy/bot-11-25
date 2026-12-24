@@ -1,144 +1,123 @@
-// src/bot.js
 import dotenv from 'dotenv';
 dotenv.config();
-import { Telegraf } from 'telegraf';
-import { Markup } from 'telegraf';
+import { Telegraf, Markup } from 'telegraf';
 import { startHandler } from './handlers/startHandler.js';
 import { textHandler } from './handlers/textHandler.js';
 import { documentHandler } from './handlers/documentHandler.js';
-const botID = process.env.BOT_ID;
-const bot = new Telegraf(botID);
 
-// Храним состояния для каждого пользователя
-const userStates = {};
+const token = process.env.BOT_ID;
+if (!token) throw new Error('BOT_ID is not set');
 
-bot.start((ctx) => {
-    // Инициализируем состояние для пользователя, если его нет
-    if (!userStates[ctx.from.id]) {
-        userStates[ctx.from.id] = {
-            firstText: '',
-            secondText: '',
-            interactionStage: '', // Не указываем начальный этап
-            currentBranch: '', // Не указываем текущую ветку
-            storyPosition: '', // Для хранения выбранной позиции в сторис
-        };
-    } else {
-        // Если пользователь уже есть, очищаем некоторые значения
-        userStates[ctx.from.id].firstText = '';
-        userStates[ctx.from.id].secondText = '';
-        userStates[ctx.from.id].interactionStage = '';
-        userStates[ctx.from.id].currentBranch = '';
-        userStates[ctx.from.id].storyPosition = ''; // Очищаем выбор позиции для сториса
+const bot = new Telegraf(token);
+const userStates = new Map();
+
+function resetState(userId) {
+    const state = {
+        firstText: '', secondText: '', interactionStage: 'waitingForBranch',
+        currentBranch: '', storyPosition: '', lastActiveAt: Date.now(),
+    };
+    userStates.set(userId, state);
+    return state;
+}
+
+bot.use(async (ctx, next) => {
+    if (ctx.from?.id) {
+        const state = userStates.get(ctx.from.id);
+        if (state) state.lastActiveAt = Date.now();
     }
-
-    startHandler(ctx, userStates[ctx.from.id]);
-    console.log(userStates);
+    await next();
 });
 
-// Обработчик для выбора поста
-bot.action('choose_post', (ctx) => {
-    const userState = userStates[ctx.from.id];
+const stateCleanupTimer = setInterval(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const [userId, state] of userStates) {
+        if (state.lastActiveAt < cutoff && state.interactionStage !== 'processing') {
+            userStates.delete(userId);
+        }
+    }
+}, 30 * 60 * 1000);
+stateCleanupTimer.unref();
 
-    // Обновляем текущую ветку и этап только после выбора
-    userState.currentBranch = 'post';
-    userState.interactionStage = 'waitingForDate'; // Переход на этап ожидания даты
+function getState(ctx) {
+    return userStates.get(ctx.from?.id) ?? resetState(ctx.from.id);
+}
 
-    ctx.reply('Вы выбрали ветку "Пост". Напишите дату похода');
-    console.log(userState);
+bot.start((ctx) => startHandler(ctx, resetState(ctx.from.id)));
+
+bot.action('choose_post', async (ctx) => {
+    const state = getState(ctx);
+    state.currentBranch = 'post';
+    state.storyPosition = '';
+    state.interactionStage = 'waitingForDate';
+    await ctx.answerCbQuery();
+    await ctx.reply('Вы выбрали пост. Напишите дату похода:');
 });
 
-// Обработчик для выбора сториса
-bot.action('choose_story', (ctx) => {
-    const userState = userStates[ctx.from.id];
-
-    // Обновляем текущую ветку и этап только после выбора
-    userState.currentBranch = 'story';
-    userState.interactionStage = 'waitingForPosition'; // Переход на этап ожидания выбора позиции сториса
-
-    // Создаем клавиатуру с кнопками для выбора позиции
-    const keyboard = Markup.inlineKeyboard([
+bot.action('choose_story', async (ctx) => {
+    const state = getState(ctx);
+    state.currentBranch = 'story';
+    state.interactionStage = 'waitingForPosition';
+    await ctx.answerCbQuery();
+    await ctx.reply('Сторис снизу или сверху? Выберите:', Markup.inlineKeyboard([
         [Markup.button.callback('Снизу', 'choose_position_down')],
         [Markup.button.callback('Сверху', 'choose_position_up')],
-    ]);
-
-    // Отправляем сообщение с клавиатурой
-    ctx.reply('Сторис снизу или сверху? Выберите:', keyboard);
-    console.log(userState);
+    ]));
 });
 
-bot.action('choose_position_down', (ctx) => {
-    const userState = userStates[ctx.from.id];
-
-    // Обновляем состояние на выбор "снизу"
-    userState.storyPosition = 'down';
-    userState.interactionStage = 'waitingForDate'; // Переход к следующему этапу
-
-    ctx.reply('Сторис, низ. Введите дату похода');
-    console.log(userState);
-});
-
-bot.action('choose_position_up', (ctx) => {
-    const userState = userStates[ctx.from.id];
-
-    // Обновляем состояние на выбор "сверху"
-    userState.storyPosition = 'up';
-    userState.interactionStage = 'waitingForDate'; // Переход к следующему этапу
-
-    ctx.reply('Сторис, верх. Введите дату похода');
-    console.log(userState);
-});
-
-// Обработчик текста
-bot.on('text', (ctx) => {
-    const userState = userStates[ctx.from.id];
-
-    // Проверка на текущую ветку
-    if (userState.currentBranch === 'post') {
-        // Логика для ветки "Пост"
-        textHandler(ctx, userState);
-    } else if (userState.currentBranch === 'story') {
-        // Логика для ветки "Сторис"
-        if (userState.storyPosition === 'up') {
-            // Логика для сториса с выбором "Сверху"
-            textHandler(ctx, userState);
-        } else if (userState.storyPosition === 'down') {
-            // Логика для сториса с выбором "Снизу"
-            textHandler(ctx, userState);
-        } else {
-            // Если позиция не выбрана, напомнить о необходимости выбора
-            ctx.reply('Выберите позицию для сториса (сверху или снизу).');
+for (const position of ['up', 'down']) {
+    bot.action(`choose_position_${position}`, async (ctx) => {
+        const state = getState(ctx);
+        if (state.currentBranch !== 'story') {
+            await ctx.answerCbQuery();
+            await ctx.reply('Начните с /start и выберите сторис.');
+            return;
         }
-    } else {
-        ctx.reply('Выберите ветку перед продолжением!');
-    }
+        state.storyPosition = position;
+        state.interactionStage = 'waitingForDate';
+        await ctx.answerCbQuery();
+        await ctx.reply(`Сторис, ${position === 'up' ? 'сверху' : 'снизу'}. Введите дату похода:`);
+    });
+}
 
-    console.log(userStates);
+bot.on('text', async (ctx) => {
+    const state = userStates.get(ctx.from.id);
+    if (!state) {
+        await ctx.reply('Чтобы начать, напишите /start.');
+        return;
+    }
+    if (!state.currentBranch || (state.currentBranch === 'story' && !state.storyPosition)) {
+        await ctx.reply('Начните с /start и выберите пост или сторис.');
+        return;
+    }
+    await textHandler(ctx, state);
 });
 
-// Обработчик документа
-bot.on('document', (ctx) => {
-    const userState = userStates[ctx.from.id];
-    let contentType = '';
-
-    // Проверка на текущую ветку и тип контента
-    if (userState.currentBranch === 'post') {
-        contentType = 'post';
-        documentHandler(ctx, userState, contentType); // Передаем тип контента
-    } else if (userState.currentBranch === 'story') {
-        if (userState.storyPosition === 'up') {
-            contentType = 'story_up';
-            documentHandler(ctx, userState, contentType); // Передаем тип контента
-        } else if (userState.storyPosition === 'down') {
-            contentType = 'story_down';
-            documentHandler(ctx, userState, contentType); // Передаем тип контента
-        } else {
-            // Если позиция не выбрана, напомнить о необходимости выбора
-            ctx.reply('Выберите позицию для сториса (сверху или снизу).');
-        }
-    } else {
-        ctx.reply('Выберите ветку перед продолжением!');
+bot.on('document', async (ctx) => {
+    const state = userStates.get(ctx.from.id);
+    if (!state) {
+        await ctx.reply('Чтобы начать, напишите /start.');
+        return;
     }
-    console.log(userStates);
+    const contentType = state.currentBranch === 'post'
+        ? 'post'
+        : state.currentBranch === 'story' && state.storyPosition
+            ? `story_${state.storyPosition}`
+            : null;
+    if (!contentType) {
+        await ctx.reply('Начните с /start и выберите вариант оформления.');
+        return;
+    }
+    await documentHandler(ctx, state, contentType);
+});
+
+bot.catch(async (error, ctx) => {
+    console.error('Telegram update failed:', error);
+    try {
+        if (ctx.from?.id) resetState(ctx.from.id);
+        await ctx.reply('Что-то пошло не так. Состояние сброшено — напишите /start и попробуйте ещё раз.');
+    } catch (replyError) {
+        console.error('Could not notify user about the error:', replyError);
+    }
 });
 
 export default bot;

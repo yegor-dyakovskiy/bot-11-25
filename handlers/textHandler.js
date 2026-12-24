@@ -1,19 +1,35 @@
-export function textHandler(ctx, state) {
-    const { interactionStage } = state;
-
-    if (interactionStage === 'waitingForDate') {
-        state.firstText = ctx.message.text.toUpperCase();
+export async function textHandler(ctx, state) {
+    if (state.interactionStage === 'waitingForDate') {
+        state.firstText = ctx.message.text.trim().slice(0, 100).toLocaleUpperCase('ru');
+        if (!state.firstText) {
+            await ctx.reply('Дата пустая. Напишите дату похода:');
+            return;
+        }
         state.interactionStage = 'waitingForName';
-        ctx.reply('Отлично! Теперь укажите название похода (например, Ледник Богдановича):');
-    } else if (interactionStage === 'waitingForName') {
-        state.secondText = ctx.message.text.toUpperCase();
-        state.interactionStage = 'waitingForFile';
-        ctx.reply(
-            'Хорошо! Теперь отправьте фотографию в виде документа, которую нужно обработать.'
-        );
-    } else {
-        ctx.reply(
-            'Я уже ожидаю файл для обработки. Если хотите начать новый процесс, введите /start.'
-        );
+        await ctx.reply('Теперь укажите название похода:');
+        return;
     }
+
+    if (state.interactionStage === 'waitingForName') {
+        state.secondText = ctx.message.text.trim().slice(0, 100).toLocaleUpperCase('ru');
+        if (!state.secondText) {
+            await ctx.reply('Название пустое. Напишите название похода:');
+            return;
+        }
+        state.interactionStage = 'waitingForFile';
+        await ctx.reply('Отправьте фотографию как документ, чтобы Telegram не сжал её.');
+        return;
+    }
+
+    if (state.interactionStage === 'processing') {
+        await ctx.reply('Изображение уже обрабатывается. Дождитесь результата.');
+        return;
+    }
+
+    if (state.interactionStage === 'waitingForFile') {
+        await ctx.reply('Я жду изображение как документ. Чтобы начать заново, напишите /start.');
+        return;
+    }
+
+    await ctx.reply('Напишите /start, чтобы начать.');
 }
